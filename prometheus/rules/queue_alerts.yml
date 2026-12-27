@@ -62,12 +62,12 @@ groups:
 
       - alert: WorkerMissingWithBacklog
         expr: >
-          (
+          (max(print_queue_depth) > 0)
+          and on () (
             absent(up{job="print-worker"})
             or (up{job="print-worker"} == 0)
             or (print_worker_up == 0)
           )
-          and (print_queue_depth > 0)
         for: 10s
         labels:
           severity: critical
