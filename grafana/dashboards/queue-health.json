@@ -1,0 +1,230 @@
+{
+  "uid": "queue-health-monitor",
+  "title": "College Print Centre — Queue Health Monitor",
+  "tags": ["queue", "redis", "prometheus", "print-centre"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(255, 96, 96, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Demand & Queue Depth",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Queue Depth (jobs)" },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "job:print_jobs_enqueued:rate30s",
+          "legendFormat": "Enqueue rate (jobs/s)"
+        },
+        {
+          "refId": "B",
+          "expr": "print_queue_depth",
+          "legendFormat": "Queue Depth (jobs)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Worker Processing & Retry Rate",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12 }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "job:print_jobs_completed:rate30s",
+          "legendFormat": "Completed (jobs/s)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(print_jobs_retried_total[30s])) or vector(0)",
+          "legendFormat": "Retried (jobs/s)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Oldest Waiting Job Age",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "thresholdsStyle": { "mode": "line" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 8 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "print_queue_oldest_age_seconds",
+          "legendFormat": "Oldest waiting age (s)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Worker Health & Availability",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "DOWN", "color": "red" },
+                "1": { "text": "UP", "color": "green" }
+              }
+            }
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "print_worker_up",
+          "legendFormat": "Worker Heartbeat"
+        },
+        {
+          "refId": "B",
+          "expr": "up{job=\"print-worker\"}",
+          "legendFormat": "Scrape Target"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "p95 Latency (Processing vs End-to-End)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10 }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "job:print_job_p95_e2e_latency:30s",
+          "legendFormat": "p95 End-to-End (s)"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(print_job_processing_duration_seconds_bucket[30s])))",
+          "legendFormat": "p95 Processing (s)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Errors & Failure Ratio",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "thresholdsStyle": { "mode": "line" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.2 }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Failed rate (jobs/s)" },
+            "properties": [
+              { "id": "unit", "value": "ops" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "job:print_job_failure_ratio:rate30s",
+          "legendFormat": "Failure ratio"
+        },
+        {
+          "refId": "B",
+          "expr": "job:print_jobs_failed:rate30s",
+          "legendFormat": "Failed rate (jobs/s)"
+        }
+      ]
+    }
+  ]
+}

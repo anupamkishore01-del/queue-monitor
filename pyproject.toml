@@ -1,0 +1,17 @@
+[project]
+name = "queue-monitor"
+version = "0.1.0"
+description = "Self-contained service observability lab for a college print centre Redis queue"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 115
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

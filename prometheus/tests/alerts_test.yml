@@ -1,0 +1,133 @@
+rule_files:
+  - ../rules/queue_alerts.yml
+
+evaluation_interval: 5s
+
+tests:
+  # 1. Short burst: oldest age spikes >8s at 10s only (1 sample), then drains at 15s.
+  # Expected: QueueOldestJobAgeHigh does NOT fire (for: 10s requires sustained breach).
+  - interval: 5s
+    input_series:
+      - series: 'print_queue_oldest_age_seconds'
+        values: '1 2 9 3 0 0'
+      - series: 'print_queue_depth'
+        values: '2 4 12 3 0 0'
+      - series: 'up{job="print-worker"}'
+        values: '1 1 1 1 1 1'
+      - series: 'print_worker_up'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 25s
+        alertname: QueueOldestJobAgeHigh
+        exp_alerts: []
+      - eval_time: 25s
+        alertname: WorkerMissingWithBacklog
+        exp_alerts: []
+
+  # 2. Sustained lag + recovery:
+  # At t=10s age=10 (>8s), t=15s age=12, t=20s age=14 -> fires at t=20s (after 10s `for:`).
+  # At t=25s age=6, t=30s age=0 -> resolved by t=25s.
+  - interval: 5s
+    input_series:
+      - series: 'print_queue_oldest_age_seconds'
+        values: '2 5 10 12 14 6 0'
+      - series: 'print_queue_depth'
+        values: '3 8 15 18 20 6 0'
+      - series: 'up{job="print-worker"}'
+        values: '1 1 1 1 1 1 1'
+      - series: 'print_worker_up'
+        values: '1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: QueueOldestJobAgeHigh
+        exp_alerts: []
+      - eval_time: 20s
+        alertname: QueueOldestJobAgeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: college-print-centre
+            exp_annotations:
+              summary: "Oldest waiting print job age exceeded 8s"
+              description: "Oldest job in print:queue has been waiting 14.0s (threshold 8s)."
+              dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=3"
+              runbook_url: "docs/runbooks.md#queue-oldest-job-age-high"
+      - eval_time: 30s
+        alertname: QueueOldestJobAgeHigh
+        exp_alerts: []
+
+  # 3. Missing worker target with backlog, followed by restart and recovery:
+  # Worker target absent from t=0s to t=15s while queue_depth > 0 -> fires at t=10s.
+  # Worker restarts at t=20s (up=1, print_worker_up=1) and queue drains -> resolved at t=20s.
+  - interval: 5s
+    input_series:
+      - series: 'print_queue_depth'
+        values: '5 8 11 14 4 0'
+      - series: 'print_queue_oldest_age_seconds'
+        values: '2 4 6 7 3 0'
+      - series: 'up{job="print-worker"}'
+        values: 'stale stale stale stale 1 1'
+      - series: 'print_worker_up'
+        values: 'stale stale stale stale 1 1'
+    alert_rule_test:
+      - eval_time: 5s
+        alertname: WorkerMissingWithBacklog
+        exp_alerts: []
+      - eval_time: 10s
+        alertname: WorkerMissingWithBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: college-print-centre
+            exp_annotations:
+              summary: "Print worker unavailable while jobs are waiting"
+              description: "Worker is down or missing while 11 jobs remain in print:queue."
+              dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=4"
+              runbook_url: "docs/runbooks.md#worker-missing-with-backlog"
+      - eval_time: 20s
+        alertname: WorkerMissingWithBacklog
+        exp_alerts: []
+
+  # 4. Zero traffic: no completions, no failures, empty queue -> no alerts, no NaN failure ratio.
+  - interval: 5s
+    input_series:
+      - series: 'print_queue_depth'
+        values: '0 0 0 0 0 0'
+      - series: 'print_queue_oldest_age_seconds'
+        values: '0 0 0 0 0 0'
+      - series: 'print_jobs_completed_total{job_type="thesis_draft"}'
+        values: '10 10 10 10 10 10'
+      - series: 'print_jobs_failed_total{job_type="thesis_draft",reason="corrupt_pdf"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 25s
+        alertname: JobFailureRatioHigh
+        exp_alerts: []
+      - eval_time: 25s
+        alertname: QueueOldestJobAgeHigh
+        exp_alerts: []
+
+  # 5. High failure ratio with minimum event volume (>=5 terminal jobs in 30s):
+  # Low volume (1 fail, 1 complete = 50% ratio, volume=2 < 5) at t=15s -> does NOT fire.
+  # High volume (4 fail, 4 complete = 50% ratio, volume=8 >= 5) from t=20s..30s -> fires at t=30s.
+  - interval: 5s
+    input_series:
+      - series: 'print_jobs_completed_total{job_type="exam_packet"}'
+        values: '0 0 1 1 4 4 4'
+      - series: 'print_jobs_failed_total{job_type="exam_packet",reason="corrupt_pdf"}'
+        values: '0 0 1 1 4 4 4'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: JobFailureRatioHigh
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: JobFailureRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: college-print-centre
+            exp_annotations:
+              summary: "Print job permanent failure ratio above 20%"
+              description: "Failure ratio is 50% with >= 5 terminal jobs in 30s."
+              dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=6"
+              runbook_url: "docs/runbooks.md#job-failure-ratio-high"

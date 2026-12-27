@@ -1,0 +1,93 @@
+# Short test profile for local drills (evaluation_interval=5s, for=10s).
+# Real-world production assumptions:
+#   - Scrape/evaluation interval: 15s-30s
+#   - Rate/increase windows: 5m-15m
+#   - Sustained `for:` durations: 5m (QueueOldestJobAgeHigh, JobFailureRatioHigh), 2m (WorkerMissingWithBacklog)
+
+groups:
+  - name: queue_health_recording
+    interval: 5s
+    rules:
+      - record: job:print_jobs_enqueued:rate30s
+        expr: sum(rate(print_jobs_enqueued_total[30s])) or vector(0)
+
+      - record: job:print_jobs_completed:rate30s
+        expr: sum(rate(print_jobs_completed_total[30s])) or vector(0)
+
+      - record: job:print_jobs_failed:rate30s
+        expr: sum(rate(print_jobs_failed_total[30s])) or vector(0)
+
+      - record: job:print_jobs_terminal_volume:increase30s
+        expr: >
+          (sum(increase(print_jobs_completed_total[30s])) or vector(0))
+          +
+          (sum(increase(print_jobs_failed_total[30s])) or vector(0))
+
+      - record: job:print_job_failure_ratio:rate30s
+        expr: >
+          (
+            (sum(rate(print_jobs_failed_total[30s])) or vector(0))
+            /
+            clamp_min(
+              (sum(rate(print_jobs_completed_total[30s])) or vector(0))
+              + (sum(rate(print_jobs_failed_total[30s])) or vector(0)),
+              1e-9
+            )
+          )
+          *
+          (
+            (
+              (sum(increase(print_jobs_completed_total[30s])) or vector(0))
+              + (sum(increase(print_jobs_failed_total[30s])) or vector(0))
+            ) > bool 0
+          )
+
+      - record: job:print_job_p95_e2e_latency:30s
+        expr: histogram_quantile(0.95, sum by (le) (rate(print_job_e2e_latency_seconds_bucket[30s])))
+
+  - name: queue_health_alerts
+    interval: 5s
+    rules:
+      - alert: QueueOldestJobAgeHigh
+        expr: print_queue_oldest_age_seconds > 8
+        for: 10s
+        labels:
+          severity: warning
+          service: college-print-centre
+        annotations:
+          summary: "Oldest waiting print job age exceeded 8s"
+          description: "Oldest job in print:queue has been waiting {{ $value | printf \"%.1f\" }}s (threshold 8s)."
+          dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=3"
+          runbook_url: "docs/runbooks.md#queue-oldest-job-age-high"
+
+      - alert: WorkerMissingWithBacklog
+        expr: >
+          (
+            absent(up{job="print-worker"})
+            or (up{job="print-worker"} == 0)
+            or (print_worker_up == 0)
+          )
+          and (print_queue_depth > 0)
+        for: 10s
+        labels:
+          severity: critical
+          service: college-print-centre
+        annotations:
+          summary: "Print worker unavailable while jobs are waiting"
+          description: "Worker is down or missing while {{ $value }} jobs remain in print:queue."
+          dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=4"
+          runbook_url: "docs/runbooks.md#worker-missing-with-backlog"
+
+      - alert: JobFailureRatioHigh
+        expr: >
+          (job:print_job_failure_ratio:rate30s > 0.20)
+          and (job:print_jobs_terminal_volume:increase30s >= 5)
+        for: 10s
+        labels:
+          severity: warning
+          service: college-print-centre
+        annotations:
+          summary: "Print job permanent failure ratio above 20%"
+          description: "Failure ratio is {{ $value | humanizePercentage }} with >= 5 terminal jobs in 30s."
+          dashboard_panel: "http://127.0.0.1:3000/d/queue-health-monitor?viewPanel=6"
+          runbook_url: "docs/runbooks.md#job-failure-ratio-high"
